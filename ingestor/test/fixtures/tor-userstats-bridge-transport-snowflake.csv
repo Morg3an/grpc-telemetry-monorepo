@@ -1,0 +1,18 @@
+#
+# The Tor Project
+#
+# URL: https://metrics.torproject.org/userstats-bridge-transport.csv?start=2026-11-26&end=2026-12-09&transport=snowflake
+#
+date,transport,users,frac
+2026-11-26,snowflake,78980,84
+2026-11-27,snowflake,71357,82
+2026-11-28,snowflake,61056,84
+2026-11-29,snowflake,64029,85
+2026-11-30,snowflake,63970,83
+2026-12-01,snowflake,59515,79
+2026-12-02,snowflake,51405,69
+2026-12-03,snowflake,66397,71
+2026-12-04,snowflake,63965,82
+2026-12-05,snowflake,62703,78
+2026-12-06,snowflake,31216,67
+2026-12-07,snowflake,59774,72

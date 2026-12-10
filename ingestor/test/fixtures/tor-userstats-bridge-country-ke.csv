@@ -1,0 +1,18 @@
+#
+# The Tor Project
+#
+# URL: https://metrics.torproject.org/userstats-bridge-country.csv?start=2026-11-26&end=2026-12-09&country=ke
+#
+date,country,users,frac
+2026-11-26,ke,178,84
+2026-11-27,ke,204,82
+2026-11-28,ke,195,84
+2026-11-29,ke,206,85
+2026-11-30,ke,208,83
+2026-12-01,ke,218,79
+2026-12-02,ke,227,69
+2026-12-03,ke,236,71
+2026-12-04,ke,176,82
+2026-12-05,ke,194,78
+2026-12-06,ke,186,67
+2026-12-07,ke,165,72

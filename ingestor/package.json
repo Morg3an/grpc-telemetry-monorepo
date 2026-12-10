@@ -1,0 +1,23 @@
+{
+  "name": "ingestor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daily ingestor for OONI and Tor Metrics data on Kenya (website blocking and Tor/Snowflake reachability)",
+  "scripts": {
+    "migrate": "tsx src/cli.ts migrate",
+    "ingest": "tsx src/cli.ts ingest",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test --import tsx --import ./test/no-network.ts test/*.test.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "16.6.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
