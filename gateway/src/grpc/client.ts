@@ -7,8 +7,11 @@ import {
   MetricsResponse,
   HealthRequest,
   HealthResponse,
+  SeriesAnalysis,
+  SeriesRequest,
   TelemetryServiceGrpcClient,
 } from '../types/telemetry';
+import { loadChannelCredentials } from './credentials';
 
 // Locate proto file with fallbacks for development (tsx) and compiled (dist) modes
 function resolveProtoPath(): string {
@@ -44,16 +47,27 @@ const packageDefinition = protoLoader.loadSync(protoPath, {
 const protoDescriptor = grpc.loadPackageDefinition(packageDefinition) as any;
 const TelemetryServiceClientConstructor = protoDescriptor.telemetry.TelemetryService;
 
-const targetUrl = process.env.DATA_SERVICE_URL || '127.0.0.1:50051';
+export const dataServiceUrl = process.env.DATA_SERVICE_URL || '127.0.0.1:50051';
 
-export const grpcClient: TelemetryServiceGrpcClient = new TelemetryServiceClientConstructor(
-  targetUrl,
-  grpc.credentials.createInsecure(),
-  {
-    'grpc.max_receive_message_length': 50 * 1024 * 1024,
-    'grpc.max_send_message_length': 50 * 1024 * 1024,
+let grpcClient: TelemetryServiceGrpcClient | undefined;
+
+/**
+ * Return the shared gRPC client, creating it on first use.
+ * Throws if mTLS material is missing and GRPC_INSECURE=1 is not set.
+ */
+export function getGrpcClient(): TelemetryServiceGrpcClient {
+  if (!grpcClient) {
+    grpcClient = new TelemetryServiceClientConstructor(
+      dataServiceUrl,
+      loadChannelCredentials(),
+      {
+        'grpc.max_receive_message_length': 50 * 1024 * 1024,
+        'grpc.max_send_message_length': 50 * 1024 * 1024,
+      }
+    ) as TelemetryServiceGrpcClient;
   }
-);
+  return grpcClient;
+}
 
 /**
  * Invoke CalculateMetrics RPC on the Python gRPC server.
@@ -67,7 +81,7 @@ export function callCalculateMetrics(request: MetricsRequest): Promise<MetricsRe
       timestamp: request.timestamp || Date.now(),
     };
 
-    grpcClient.calculateMetrics(payload, (error, response) => {
+    getGrpcClient().calculateMetrics(payload, (error, response) => {
       if (error) {
         return reject(error);
       }
@@ -82,7 +96,22 @@ export function callCalculateMetrics(request: MetricsRequest): Promise<MetricsRe
 export function callCheckHealth(clientName = 'node-gateway'): Promise<HealthResponse> {
   return new Promise((resolve, reject) => {
     const payload: HealthRequest = { client_name: clientName };
-    grpcClient.checkHealth(payload, (error, response) => {
+    getGrpcClient().checkHealth(payload, (error, response) => {
+      if (error) {
+        return reject(error);
+      }
+      resolve(response);
+    });
+  });
+}
+
+/**
+ * Invoke DetectAnomaly RPC on the Python gRPC server (5 s deadline).
+ */
+export function callDetectAnomaly(request: SeriesRequest): Promise<SeriesAnalysis> {
+  return new Promise((resolve, reject) => {
+    const deadline = new Date(Date.now() + 5000);
+    getGrpcClient().detectAnomaly(request, new grpc.Metadata(), { deadline }, (error, response) => {
       if (error) {
         return reject(error);
       }

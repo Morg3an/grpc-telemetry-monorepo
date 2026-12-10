@@ -11,6 +11,16 @@ echo "=========================================================="
 DATA_PID=""
 GATEWAY_PID=""
 
+# Fresh throwaway mTLS material for this run (never written into the repo).
+CERT_DIR="$(mktemp -d)"
+./scripts/gen-dev-certs.sh "$CERT_DIR" > /dev/null
+export GRPC_CA_CERT="$CERT_DIR/ca.pem"
+export GRPC_SERVER_CERT="$CERT_DIR/server.pem"
+export GRPC_SERVER_KEY="$CERT_DIR/server.key"
+export GRPC_CLIENT_CERT="$CERT_DIR/client.pem"
+export GRPC_CLIENT_KEY="$CERT_DIR/client.key"
+unset GRPC_INSECURE
+
 cleanup() {
     echo ""
     echo "Cleaning up test processes..."
@@ -20,13 +30,14 @@ cleanup() {
     if [ -n "$GATEWAY_PID" ]; then
         kill "$GATEWAY_PID" 2>/dev/null || true
     fi
+    rm -rf "$CERT_DIR"
     echo "Cleanup complete."
 }
 
 trap cleanup EXIT
 
 # 1. Start Python gRPC Data Service
-echo "1. Starting Python gRPC Data Service on port 50051..."
+echo "1. Starting Python gRPC Data Service on port 50051 (mTLS)..."
 ./data-service/.venv/bin/python data-service/server.py &
 DATA_PID=$!
 
@@ -34,7 +45,7 @@ DATA_PID=$!
 sleep 1
 
 # 2. Start Node.js API Gateway
-echo "2. Starting Node.js API Gateway on port 3000..."
+echo "2. Starting Node.js API Gateway on port 3000 (mTLS client)..."
 PORT=3000 DATA_SERVICE_URL="127.0.0.1:50051" npm --prefix gateway run dev > /dev/null 2>&1 &
 GATEWAY_PID=$!
 
@@ -87,7 +98,7 @@ if [ -n "$SUCCESS" ] && [ -n "$COUNT" ]; then
     echo "SUCCESS: End-to-End Inter-Service Protocol Buffer pipeline verified!"
     echo "   - Node.js REST Gateway accepted HTTP payload"
     echo "   - Serialized into binary Protocol Buffer message"
-    echo "   - Sent over HTTP/2 to Python gRPC server"
+    echo "   - Sent over HTTP/2 + mutual TLS to Python gRPC server"
     echo "   - Python computed statistical aggregates via NumPy"
     echo "   - Returned binary gRPC response back to Node.js"
     echo "   - Node.js formatted and returned JSON to client"

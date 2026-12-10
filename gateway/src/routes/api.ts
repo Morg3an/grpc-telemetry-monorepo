@@ -4,6 +4,10 @@ import {
   callCheckHealth,
   calculatePayloadEfficiency,
 } from '../grpc/client';
+import { AppConfig } from '../config';
+import { validateMetricsRequest } from '../validation';
+import { MonitorDataError, MonitorService } from '../monitor/service';
+import { DEFAULT_DAYS, MAX_DAYS } from '../monitor/types';
 
 export const apiRouter = Router();
 
@@ -12,34 +16,12 @@ apiRouter.post('/metrics/calculate', async (req: Request, res: Response) => {
   const startTime = process.hrtime.bigint();
 
   try {
-    const rawData = req.body;
-
-    // Support camelCase or snake_case
-    const metricId = String(rawData.metricId || rawData.metric_id || 'telemetry_metric');
-    const rawPoints = rawData.dataPoints ?? rawData.data_points ?? rawData.data;
-    const metadata = (typeof rawData.metadata === 'object' && rawData.metadata !== null)
-      ? rawData.metadata
-      : {};
-
-    if (!Array.isArray(rawPoints)) {
-      return res.status(400).json({
-        success: false,
-        error: "Field 'dataPoints' (or 'data') must be an array of numeric values.",
-      });
+    const config = req.app.locals.config as AppConfig;
+    const validation = validateMetricsRequest(req.body, config);
+    if (!validation.ok) {
+      return res.status(400).json({ success: false, error: validation.error });
     }
-
-    // Convert and sanitize points
-    const dataPoints: number[] = [];
-    for (let i = 0; i < rawPoints.length; i++) {
-      const val = Number(rawPoints[i]);
-      if (isNaN(val)) {
-        return res.status(400).json({
-          success: false,
-          error: `Invalid numeric value at index ${i}: ${rawPoints[i]}`,
-        });
-      }
-      dataPoints.push(val);
-    }
+    const { metricId, dataPoints, metadata } = validation.value;
 
     const efficiency = calculatePayloadEfficiency(dataPoints, metricId);
 
@@ -86,15 +68,54 @@ apiRouter.post('/metrics/calculate', async (req: Request, res: Response) => {
 
     const isGrpcUnavailable = error?.code === 14; // UNAVAILABLE
     const statusCode = isGrpcUnavailable ? 503 : 500;
+    // Details (addresses, file paths, gRPC internals) stay in the server log.
+    console.error('[gateway] CalculateMetrics failed:', error?.message ?? error);
 
     return res.status(statusCode).json({
       success: false,
-      error: error?.message || 'Internal gateway error during gRPC dispatch',
+      error: isGrpcUnavailable
+        ? 'Data service unavailable'
+        : 'Internal gateway error during gRPC dispatch',
       details: isGrpcUnavailable
         ? 'Python gRPC Data Service is unreachable. Ensure data-service/server.py is running on port 50051.'
         : undefined,
       totalGatewayMs: Number(totalGatewayMs.toFixed(3)),
     });
+  }
+});
+
+// GET /api/monitor?days=90
+// Per-network website-blocking anomalies in Kenya (OONI) and country-wide
+// Tor/Snowflake reachability and users (OONI, Tor Metrics).
+apiRouter.get('/monitor', async (req: Request, res: Response) => {
+  const raw = req.query.days;
+  let days = DEFAULT_DAYS;
+  if (raw !== undefined) {
+    if (typeof raw !== 'string' || !/^\d+$/.test(raw) || Number(raw) < 1) {
+      return res.status(400).json({
+        success: false,
+        error: `Query parameter 'days' must be a positive integer (values above ${MAX_DAYS} are capped).`,
+      });
+    }
+    days = Math.min(Number(raw), MAX_DAYS);
+  }
+
+  const monitor = req.app.locals.monitor as MonitorService | null;
+  if (!monitor) {
+    return res.status(503).json({ success: false, error: 'Monitor database not configured' });
+  }
+
+  try {
+    return res.json(await monitor.get(days));
+  } catch (error: any) {
+    console.error('[gateway] /api/monitor failed:', error?.message ?? error);
+    if (error instanceof MonitorDataError) {
+      return res.status(503).json({ success: false, error: 'Monitor data unavailable' });
+    }
+    if (typeof error?.code === 'number') {
+      return res.status(503).json({ success: false, error: 'Anomaly detection unavailable' });
+    }
+    return res.status(500).json({ success: false, error: 'Internal server error.' });
   }
 });
 
@@ -127,9 +148,10 @@ apiRouter.get('/health', async (_req: Request, res: Response) => {
     };
     return res.json({ status: 'HEALTHY', ...healthData });
   } catch (err: any) {
+    console.error('[gateway] Health check of data-service failed:', err?.message ?? err);
     healthData.dataService = {
       status: 'DOWN',
-      error: err.message || 'Connection refused to gRPC data cruncher',
+      error: 'Data service unreachable',
     };
     return res.status(503).json({ status: 'DEGRADED', ...healthData });
   }

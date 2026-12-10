@@ -5,6 +5,7 @@ Computes statistical aggregates (min, max, mean, median, std dev, variance, perc
 over binary Protocol Buffer telemetry payloads.
 """
 
+import math
 import os
 import sys
 import time
@@ -34,6 +35,50 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("data-service")
+
+# DetectAnomaly parameters
+DEFAULT_Z_THRESHOLD = 3.5  # Iglewicz & Hoaglin's recommended cut-off for modified z-scores
+MIN_HISTORY_POINTS = 7  # fewer past days than this gives no meaningful baseline
+MAX_HISTORY_POINTS = 10_000
+MAD_SCALE = 0.6745  # makes MAD comparable to a standard deviation for normal data
+MEAN_AD_SCALE = 1.253314  # sqrt(pi/2), used when MAD is zero
+
+
+def _percentiles(arr):
+    if arr.size == 0:
+        return telemetry_pb2.Percentiles()
+    p = np.percentile(arr, [25, 50, 75, 90, 95, 99])
+    return telemetry_pb2.Percentiles(
+        p25=float(p[0]), p50=float(p[1]), p75=float(p[2]),
+        p90=float(p[3]), p95=float(p[4]), p99=float(p[5]),
+    )
+
+
+def robust_z_score(history, today):
+    """Return (median, mad, z) for ``today`` against ``history``.
+
+    Uses the modified z-score 0.6745 * (x - median) / MAD. When MAD is zero
+    (more than half the days identical) it falls back to the mean absolute
+    deviation, (x - median) / (1.253314 * MeanAD), as Iglewicz and Hoaglin
+    suggest. If the history has no spread at all, any difference from it is
+    reported as +/-inf.
+    """
+    median = float(np.median(history))
+    deviations = np.abs(history - median)
+    mad = float(np.median(deviations))
+    diff = today - median
+
+    if mad > 0:
+        z = MAD_SCALE * diff / mad
+    else:
+        mean_ad = float(np.mean(deviations))
+        if mean_ad > 0:
+            z = diff / (MEAN_AD_SCALE * mean_ad)
+        elif diff == 0:
+            z = 0.0
+        else:
+            z = math.copysign(math.inf, diff)
+    return median, mad, float(z)
 
 
 class TelemetryServiceServicer(telemetry_pb2_grpc.TelemetryServiceServicer):
@@ -123,6 +168,46 @@ class TelemetryServiceServicer(telemetry_pb2_grpc.TelemetryServiceServicer):
         )
         return response
 
+    def DetectAnomaly(self, request, context):
+        """Flag today's value if it is a robust upward outlier versus history.
+
+        Order of checks: invalid input (INVALID_ARGUMENT), low coverage today,
+        too little history, then the robust z-score. Only increases are
+        flagged ("spike"): for anomaly rates a drop is not a censorship signal.
+        """
+        history = np.asarray(request.history, dtype=np.float64)
+        today = float(request.today)
+
+        if history.size > MAX_HISTORY_POINTS:
+            context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                f"history must have at most {MAX_HISTORY_POINTS} values",
+            )
+        if not (np.all(np.isfinite(history)) and math.isfinite(today)):
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "history and today must be finite")
+
+        threshold = request.z_threshold if request.z_threshold > 0 else DEFAULT_Z_THRESHOLD
+        result = telemetry_pb2.SeriesAnalysis(
+            series_id=request.series_id,
+            history_percentiles=_percentiles(history),
+        )
+
+        if history.size > 0:
+            median, mad, z = robust_z_score(history, today)
+            result.baseline_median = median
+            result.mad = mad
+
+        if request.today_measurements < request.min_measurements:
+            result.reason = "low_coverage"
+        elif history.size < MIN_HISTORY_POINTS:
+            result.reason = "insufficient_history"
+        else:
+            result.robust_z = z
+            result.flagged = z >= threshold
+            result.reason = "spike" if result.flagged else "normal"
+
+        return result
+
     def CheckHealth(self, request, context):
         uptime = int(time.time() - self.service_start_time)
         logger.info(
@@ -137,7 +222,65 @@ class TelemetryServiceServicer(telemetry_pb2_grpc.TelemetryServiceServicer):
         )
 
 
-def create_server(host="0.0.0.0", port=50051, max_workers=10):
+REPO_ROOT = current_dir.parent
+DEFAULT_CERT_DIR = REPO_ROOT / "certs"
+
+
+def _resolve(path_value, default_name):
+    """Resolve a cert path from env; relative paths are taken from the repo root."""
+    path = Path(path_value) if path_value else DEFAULT_CERT_DIR / default_name
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def load_server_credentials(env=None):
+    """Build mTLS server credentials from environment variables.
+
+    Returns None only when GRPC_INSECURE is exactly "1", in which case a
+    warning is logged and the caller should serve plaintext. Otherwise the CA,
+    server certificate and key must all be readable, and clients must present
+    a certificate signed by that CA.
+    """
+    env = os.environ if env is None else env
+
+    if env.get("GRPC_INSECURE") == "1":
+        logger.warning(
+            "GRPC_INSECURE=1: serving gRPC in PLAINTEXT without client authentication. "
+            "Use only for local debugging."
+        )
+        return None
+
+    paths = {
+        "GRPC_CA_CERT": _resolve(env.get("GRPC_CA_CERT"), "ca.pem"),
+        "GRPC_SERVER_CERT": _resolve(env.get("GRPC_SERVER_CERT"), "server.pem"),
+        "GRPC_SERVER_KEY": _resolve(env.get("GRPC_SERVER_KEY"), "server.key"),
+    }
+    missing = [f"{name}={path}" for name, path in paths.items() if not path.is_file()]
+    if missing:
+        raise RuntimeError(
+            "mTLS certificate files not found: "
+            + ", ".join(missing)
+            + ". Run scripts/gen-dev-certs.sh or set GRPC_INSECURE=1 to allow plaintext."
+        )
+
+    return grpc.ssl_server_credentials(
+        [(paths["GRPC_SERVER_KEY"].read_bytes(), paths["GRPC_SERVER_CERT"].read_bytes())],
+        root_certificates=paths["GRPC_CA_CERT"].read_bytes(),
+        require_client_auth=True,
+    )
+
+
+def create_server(host="0.0.0.0", port=50051, max_workers=10, credentials=None, insecure=False):
+    """Create the gRPC server.
+
+    Pass ``credentials`` from load_server_credentials() for mTLS. Plaintext is
+    only used when ``insecure=True`` is passed explicitly.
+    """
+    if credentials is None and not insecure:
+        raise ValueError(
+            "Refusing to start without TLS credentials; "
+            "set GRPC_INSECURE=1 to allow plaintext explicitly."
+        )
+
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=max_workers),
         options=[
@@ -147,18 +290,25 @@ def create_server(host="0.0.0.0", port=50051, max_workers=10):
     )
     servicer = TelemetryServiceServicer()
     telemetry_pb2_grpc.add_TelemetryServiceServicer_to_server(servicer, server)
-    bind_address = f"{host}:{port}"
-    server.add_insecure_port(bind_address)
-    return server, bind_address
+    requested = f"{host}:{port}"
+    if credentials is not None:
+        bound_port = server.add_secure_port(requested, credentials)
+    else:
+        bound_port = server.add_insecure_port(requested)
+    return server, f"{host}:{bound_port}"
 
 
 def serve():
     host = os.getenv("GRPC_HOST", "0.0.0.0")
     port = int(os.getenv("GRPC_PORT", "50051"))
-    server, bind_address = create_server(host=host, port=port)
+    credentials = load_server_credentials()
+    server, bind_address = create_server(
+        host=host, port=port, credentials=credentials, insecure=credentials is None
+    )
 
     server.start()
-    logger.info(f"gRPC Python Data Service listening on {bind_address}")
+    mode = "mTLS (client certificate required)" if credentials else "PLAINTEXT"
+    logger.info(f"gRPC Python Data Service listening on {bind_address} [{mode}]")
 
     def graceful_shutdown(signum, frame):
         logger.info("Shutdown signal received. Stopping gRPC server gracefully...")
