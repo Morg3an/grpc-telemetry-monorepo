@@ -53,6 +53,27 @@ export interface HealthResponse {
   uptime_seconds: number;
 }
 
+export interface SeriesRequest {
+  series_id: string;
+  history: number[];
+  today: number;
+  today_measurements: number;
+  min_measurements: number;
+  z_threshold: number;
+}
+
+export type AnomalyReason = 'spike' | 'low_coverage' | 'normal' | 'insufficient_history';
+
+export interface SeriesAnalysis {
+  series_id: string;
+  baseline_median: number;
+  mad: number;
+  robust_z: number;
+  flagged: boolean;
+  reason: AnomalyReason;
+  history_percentiles: Percentiles;
+}
+
 /**
  * Service stub contract definition for gRPC TelemetryService
  */
@@ -79,6 +100,13 @@ export interface TelemetryServiceGrpcClient extends grpc.Client {
   checkHealth(
     argument: HealthRequest,
     callback: (error: grpc.ServiceError | null, response: HealthResponse) => void
+  ): grpc.ClientUnaryCall;
+
+  detectAnomaly(
+    argument: SeriesRequest,
+    metadata: grpc.Metadata,
+    options: Partial<grpc.CallOptions>,
+    callback: (error: grpc.ServiceError | null, response: SeriesAnalysis) => void
   ): grpc.ClientUnaryCall;
 }
 

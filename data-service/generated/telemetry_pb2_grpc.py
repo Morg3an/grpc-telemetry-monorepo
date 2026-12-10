@@ -49,6 +49,11 @@ class TelemetryServiceStub:
                 request_serializer=telemetry__pb2.HealthRequest.SerializeToString,
                 response_deserializer=telemetry__pb2.HealthResponse.FromString,
                 _registered_method=True)
+        self.DetectAnomaly = channel.unary_unary(
+                '/telemetry.TelemetryService/DetectAnomaly',
+                request_serializer=telemetry__pb2.SeriesRequest.SerializeToString,
+                response_deserializer=telemetry__pb2.SeriesAnalysis.FromString,
+                _registered_method=True)
 
 
 class TelemetryServiceServicer:
@@ -70,6 +75,14 @@ class TelemetryServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DetectAnomaly(self, request, context):
+        """Decide whether today's value of a daily series is anomalous relative to
+        its history, using the median and median absolute deviation (MAD).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_TelemetryServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -82,6 +95,11 @@ def add_TelemetryServiceServicer_to_server(servicer, server):
                     servicer.CheckHealth,
                     request_deserializer=telemetry__pb2.HealthRequest.FromString,
                     response_serializer=telemetry__pb2.HealthResponse.SerializeToString,
+            ),
+            'DetectAnomaly': grpc.unary_unary_rpc_method_handler(
+                    servicer.DetectAnomaly,
+                    request_deserializer=telemetry__pb2.SeriesRequest.FromString,
+                    response_serializer=telemetry__pb2.SeriesAnalysis.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -140,6 +158,33 @@ class TelemetryService:
             '/telemetry.TelemetryService/CheckHealth',
             telemetry__pb2.HealthRequest.SerializeToString,
             telemetry__pb2.HealthResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DetectAnomaly(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/telemetry.TelemetryService/DetectAnomaly',
+            telemetry__pb2.SeriesRequest.SerializeToString,
+            telemetry__pb2.SeriesAnalysis.FromString,
             options,
             channel_credentials,
             insecure,

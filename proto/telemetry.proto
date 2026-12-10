@@ -10,6 +10,10 @@ service TelemetryService {
 
   // Check the health and uptime of the telemetry computation service
   rpc CheckHealth (HealthRequest) returns (HealthResponse);
+
+  // Decide whether today's value of a daily series is anomalous relative to
+  // its history, using the median and median absolute deviation (MAD).
+  rpc DetectAnomaly (SeriesRequest) returns (SeriesAnalysis);
 }
 
 // Request payload containing raw telemetry numeric values and optional metadata
@@ -95,4 +99,49 @@ message HealthResponse {
   string service_name = 2;
   string version = 3;
   int64 uptime_seconds = 4;
+}
+
+// One day of a daily series plus the history it is compared against
+message SeriesRequest {
+  // Identifier echoed back, e.g. "AS33771/web_connectivity/2026-12-01"
+  string series_id = 1;
+
+  // Previous daily values (e.g. anomaly rates), oldest first
+  repeated double history = 2;
+
+  // Value being evaluated
+  double today = 3;
+
+  // Number of measurements behind today's value
+  int64 today_measurements = 4;
+
+  // Below this many measurements today is not evaluated (reason low_coverage)
+  int64 min_measurements = 5;
+
+  // Robust z-score at or above which today is flagged; 0 uses the default 3.5
+  double z_threshold = 6;
+}
+
+// Result of DetectAnomaly
+message SeriesAnalysis {
+  string series_id = 1;
+
+  // Median of the history
+  double baseline_median = 2;
+
+  // Median absolute deviation of the history
+  double mad = 3;
+
+  // Modified z-score 0.6745 * (today - median) / MAD; +/-inf if the
+  // history has no spread and today differs from it
+  double robust_z = 4;
+
+  // True when robust_z >= z_threshold with sufficient coverage and history
+  bool flagged = 5;
+
+  // One of: "spike", "low_coverage", "normal", "insufficient_history"
+  string reason = 6;
+
+  // Distribution of the history values
+  Percentiles history_percentiles = 7;
 }
