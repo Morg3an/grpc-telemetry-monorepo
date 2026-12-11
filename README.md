@@ -49,6 +49,7 @@ grpc-telemetry-monorepo/
 ├── ingestor/           # OONI + Tor Metrics fetchers, parsers and PostgreSQL writer
 │   └── test/fixtures/  # Real API responses used by the parser tests
 ├── db/migrations/      # PostgreSQL schema
+├── docs/writing/       # Findings write-ups (Medium, Substack, LinkedIn), data, charts
 ├── scripts/            # Dev certificates, e2e test, sparse-checkout helper
 ├── docker-compose.yml  # PostgreSQL
 └── .env.example        # Every environment variable, with safe placeholders
@@ -139,6 +140,44 @@ Ingestor tests never use the network: a test preload replaces `fetch` and refuse
   - OONI Explorer: https://explorer.ooni.org/
   - Tor Metrics users by country: https://metrics.torproject.org/userstats-relay-country.html?country=ke and https://metrics.torproject.org/userstats-bridge-country.html?country=ke
   - Tor Metrics bridge users by transport (Snowflake): https://metrics.torproject.org/userstats-bridge-combined.html?country=ke and https://metrics.torproject.org/userstats-bridge-transport.html?transport=snowflake
+
+---
+
+## Findings: 12 Aug – 9 Dec 2026
+
+The first backfill covers **120 days, 12 Aug – 9 Dec 2026**: 90 days shown on the dashboard (11 Sep – 9 Dec) plus the 28-day baseline before them, with a 2-day margin. Tor Metrics data ends on 7 Dec because it is published late. All figures were checked against the database and the source APIs on 10 Dec 2026. Every number, with its source, is in the [fact sheet](docs/writing/README.md#fact-sheet-every-number-used-in-the-drafts), and the data behind each chart is in [`docs/writing/data/`](docs/writing/data/).
+
+| | Result |
+| --- | --- |
+| Website measurements | 1,256,971 across 51 networks; 54,964 anomalous (4.4%) |
+| Confirmed blocking | 89 measurements, 24 network + URL pairs |
+| Flagged network-days (dashboard, 90 days) | 107 across the 20 busiest networks; most on Wananchi/Zuku (22), Safaricom (16) and Starlink (12) |
+| OONI `tor` test, Kenya | 8 flagged days between 28 Oct and 8 Nov; peak 40.5% anomalous (34 of 84) on 3 Nov |
+| Tor relay users, Kenya | usually 4,573–7,119 a day; 109,987 on 29 Oct |
+| OONI `torsf` (Snowflake) | 57 measurements in 120 days; no day had enough to evaluate |
+| Snowflake users, Kenya (Tor Metrics) | 62 a day on average, maximum 106 |
+
+What the numbers show:
+
+1. **The largest alarm was not Kenyan.** Tor users in Kenya rose about 19-fold on 29 Oct, but worldwide users rose from 3.1 million to 64.5 million on the same day, and Nigeria, Tanzania, Uganda and Germany moved together. Kenya's share of Tor users stayed at about 0.2%. The OONI `tor` failures followed the same worldwide pattern (worldwide peak 36.4% on 3 Nov against a usual 16–19%). The Tor Project's [0.4.9.15](https://forum.torproject.org/t/tor-relays-tor-0-4-9-15-released-new-dos-defenses/22331) and [0.4.9.16](https://forum.torproject.org/t/security-release-0-4-9-16/22372) release notes describe outdated clients stuck in restart loops repeatedly fetching directory information. Tor Metrics counts users from those requests, so the "users" were mostly repeated requests. **Lesson:** a country-level flag needs a worldwide comparison before it is read as censorship. The dashboard shows worldwide Snowflake users but not yet worldwide relay users or OONI `tor` results.
+2. **Confirmed blocking was narrow and network-specific.** An adult site on Safaricom (AS37061, confirmed on 54 different days) and on Starlink (AS14593, 21–22 Nov); 20 human-rights, LGBTQ+ and women's-rights sites on Strathmore University's network (AS328225), which looks like a campus filter; and Transparency International Kenya's site on Rasmilink (AS37129) on 3 days. No country-wide block was confirmed.
+3. **Snowflake is barely measured in Kenya.** With almost no OONI `torsf` tests, a quiet Snowflake row means *no data*, not *no problem*. More volunteer probes running `torsf` would fix this.
+4. **Open question: Telegram in November 2026.** OONI shows weekday-only Telegram anomalies of 7–27% between 5 and 20 Nov and 0% at weekends, the same shape as the [documented 2023–2025 exam-period restrictions](https://ooni.org/post/2025-kenya-blocked-telegram-kcse-exams/). Nothing was confirmed and no 2026 report was found, so this is not a finding.
+
+---
+
+## Research and article method
+
+The write-ups in [`docs/writing/`](docs/writing/) (a [Medium article](docs/writing/medium-article.md), a [Substack issue](docs/writing/substack-post.md) and a [LinkedIn series](docs/writing/linkedin-posts.md)) follow the same method:
+
+- **One defined question.** What does open data show about website blocking and Tor and Snowflake reachability in Kenya between 12 Aug and 9 Dec 2026?
+- **Flags are leads, not results.** Each flag was followed up before it was written about: in the confirmed measurements, against the worldwide figure for the same test or metric, against neighbouring countries (Nigeria, Tanzania, Uganda) and a control (Germany), and in primary sources such as Tor Project release notes.
+- **Anomalies and confirmations are kept apart.** Only OONI-confirmed measurements are described as blocking. Anomaly patterns are described as patterns.
+- **Every number is traceable.** Each figure in the drafts appears in the fact sheet with the table, CSV or API query it came from. Network names come from [RIPEstat](https://stat.ripe.net/). Every cited link was checked to resolve.
+- **Charts.** One y-axis per chart; series on different scales are indexed to a common base (the 20–27 Oct average = 100) rather than given a second axis. Titles say what the chart shows, a source line is on each chart, and colors were checked for color-blind readers. `python3 docs/writing/charts/make_charts.py` redraws the SVGs from the CSVs.
+- **Only aggregates.** The drafts use daily counts per network, never individual measurements. They point readers to [OONI's risk notes](https://ooni.org/about/risks/) before suggesting they run probes.
+- **Uncertainty stated.** Open questions are labelled as such, and claims that could not be verified are listed in the fact sheet under "Things not verified".
+- **Format per platform.** A small sample of published Medium and Substack pieces on OONI and censorship was read first (Medium through its public RSS feeds). The Medium version is a short research report (question, method, findings, limitations, numbered references); the Substack version tells one story in the first person with footnotes; the LinkedIn posts lead with the lesson. The [style notes](docs/writing/README.md#how-articles-on-this-topic-are-written) list the pieces read.
 
 ---
 
